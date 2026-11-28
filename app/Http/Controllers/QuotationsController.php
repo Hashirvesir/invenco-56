@@ -60,8 +60,9 @@ class QuotationsController extends BaseController
         $pageStart = \Request::get('page', 1);
         // Start displaying items from this number;
         $offSet = ($pageStart * $perPage) - $perPage;
-        $order = $request->SortField;
-        $dir = $request->SortType;
+        $order = $request->filled('SortField') ? $request->SortField : 'id';
+        $rawDir = strtolower((string) ($request->SortType ?? 'desc'));
+        $dir = in_array($rawDir, ['asc', 'desc'], true) ? $rawDir : 'desc';
         $helpers = new helpers;
         // Filter fields With Params to retrieve
         $param = [

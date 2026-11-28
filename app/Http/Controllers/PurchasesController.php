@@ -64,8 +64,30 @@ class PurchasesController extends BaseController
         $pageStart = \Request::get('page', 1);
         // Start displaying items from this number;
         $offSet = ($pageStart * $perPage) - $perPage;
-        $order = $request->SortField;
-        $dir = $request->SortType;
+        
+        $validColumns = [
+            'id' => 'id',
+            'Ref' => 'Ref',
+            'date' => 'date',
+            'time' => 'time',
+            'statut' => 'statut',
+            'GrandTotal' => 'GrandTotal',
+            'paid_amount' => 'paid_amount',
+            'payment_statut' => 'payment_statut',
+            'discount' => 'discount',
+            'shipping' => 'shipping',
+            'provider_id' => 'provider_id',
+            'provider_name' => 'provider_id',
+            'warehouse_id' => 'warehouse_id',
+            'warehouse_name' => 'warehouse_id',
+            'created_at' => 'created_at',
+        ];
+
+        $reqField = (string) $request->SortField;
+        $order = $validColumns[$reqField] ?? 'id';
+        $rawDir = strtolower((string) ($request->SortType ?? 'desc'));
+        $dir = in_array($rawDir, ['asc', 'desc'], true) ? $rawDir : 'desc';
+
         $helpers = new helpers;
         // Filter fields With Params to retrieve
         $param = [
