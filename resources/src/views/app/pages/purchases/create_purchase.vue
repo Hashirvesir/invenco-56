@@ -1840,7 +1840,16 @@ export default {
           .catch(error => {
             // Complete the animation of theprogress bar.
             NProgress.done();
-            this.makeToast("danger", this.$t("InvalidData"), this.$t("Failed"));
+            let msg = null;
+            if (error && error.response && error.response.data) {
+              const resData = error.response.data;
+              if (resData.message) {
+                msg = resData.message;
+              } else if (resData.errors) {
+                msg = Object.values(resData.errors).flat().join(' | ');
+              }
+            }
+            this.makeToast("danger", msg || this.$t("InvalidData"), this.$t("Failed"));
             this.SubmitProcessing = false;
           });
       }
@@ -2258,6 +2267,8 @@ export default {
               purchase_unit_id: item.purchase_unit_id || 1,
               stock: 0,
               subtotal: Number(item.subtotal) || ((Number(item.quantity) || 1) * (Number(item.cost) || 0)),
+              is_imei: false,
+              imei_number: item.imei_number || '',
               is_batch_tracked: false,
               batches: []
             });

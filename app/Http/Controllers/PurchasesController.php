@@ -228,20 +228,21 @@ class PurchasesController extends BaseController
 
             $data = $request['details'];
             foreach ($data as $key => $value) {
-                $unit = Unit::where('id', $value['purchase_unit_id'])->first();
+                $purchaseUnitId = !empty($value['purchase_unit_id']) ? $value['purchase_unit_id'] : null;
+                $unit = $purchaseUnitId ? Unit::where('id', $purchaseUnitId)->first() : null;
                 $orderDetails[] = [
                     'purchase_id' => $order->id,
-                    'quantity' => $value['quantity'],
-                    'cost' => $value['Unit_cost'],
-                    'purchase_unit_id' => $value['purchase_unit_id'],
-                    'TaxNet' => $value['tax_percent'],
-                    'tax_method' => $value['tax_method'],
-                    'discount' => $value['discount'],
-                    'discount_method' => $value['discount_Method'],
+                    'quantity' => $value['quantity'] ?? 1,
+                    'cost' => $value['Unit_cost'] ?? 0,
+                    'purchase_unit_id' => $purchaseUnitId,
+                    'TaxNet' => $value['tax_percent'] ?? 0,
+                    'tax_method' => $value['tax_method'] ?? '1',
+                    'discount' => $value['discount'] ?? 0,
+                    'discount_method' => $value['discount_Method'] ?? '2',
                     'product_id' => $value['product_id'],
-                    'product_variant_id' => $value['product_variant_id'],
-                    'total' => $value['subtotal'],
-                    'imei_number' => $value['imei_number'],
+                    'product_variant_id' => $value['product_variant_id'] ?? null,
+                    'total' => $value['subtotal'] ?? 0,
+                    'imei_number' => $value['imei_number'] ?? '',
                 ];
 
                 if ($order->statut == 'received') {
