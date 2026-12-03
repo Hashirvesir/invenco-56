@@ -650,6 +650,7 @@ Route::middleware(['auth:api', 'Is_Active', 'request.safety', 'token.timeout'])-
     Route::post('purchase-ai/scan', 'PurchaseAiScanController@scan');
     Route::get('purchase-ai/config', 'PurchaseAiScanController@getAiConfig');
     Route::post('purchase-ai/save-key', 'PurchaseAiScanController@saveAiKey');
+    Route::get('purchase-ai/search-products', 'PurchaseAiScanController@searchProducts');
     Route::post('purchase-ai/quick-create-product', 'PurchaseAiScanController@quickCreateProduct');
     Route::post('purchase-ai/quick-create-supplier', 'PurchaseAiScanController@quickCreateSupplier');
     // Backward compatibility aliases (placed before resource to prevent {purchase} param collision)

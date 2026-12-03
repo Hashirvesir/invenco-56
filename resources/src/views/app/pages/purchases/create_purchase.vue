@@ -186,18 +186,18 @@
                     </b-row>
                   </div>
 
-                  <!-- Step 2: Extracted Results Review Panel -->
+                  <!-- Step 2: Extracted Results Review Panel (Fully Editable Before Apply) -->
                   <div v-else class="p-2">
                     <b-row>
                       <!-- Left: Bill Image / Document Preview -->
-                      <b-col md="4" sm="12" class="border-right mb-3">
+                      <b-col lg="4" md="12" class="border-right mb-3">
                         <div class="d-flex align-items-center justify-content-between mb-2">
                           <h6 class="font-weight-bold mb-0 text-primary">Original Bill Preview</h6>
                           <b-button type="button" size="sm" variant="outline-primary" @click="resetAiScanner">
                             <i class="i-Upload"></i> Scan New
                           </b-button>
                         </div>
-                        <div class="text-center p-2 rounded" style="max-height: 520px; overflow-y: auto; border: 1px solid #e2e8f0; background: #ffffff;">
+                        <div class="text-center p-2 rounded" style="max-height: 580px; overflow-y: auto; border: 1px solid #e2e8f0; background: #ffffff;">
                           <img
                             v-if="aiScan.result.bill_url && aiScan.fileType === 'image'"
                             :src="aiScan.result.bill_url"
@@ -207,81 +207,254 @@
                           <div v-else class="p-4 text-center text-muted">
                             <i class="i-File-Clipboard-File--Text text-danger" style="font-size: 56px;"></i>
                             <div class="mt-2 font-weight-bold">{{ aiScan.result.filename }}</div>
-                            <a :href="aiScan.result.bill_url" target="_blank" class="btn btn-sm btn-outline-primary mt-2">Open Document ↗</a>
+                            <a v-if="aiScan.result.bill_url" :href="aiScan.result.bill_url" target="_blank" class="btn btn-sm btn-outline-primary mt-2">Open Document ↗</a>
                           </div>
                         </div>
                       </b-col>
 
-                      <!-- Right: Extracted Data & Products Match Table -->
-                      <b-col md="8" sm="12">
-                        <!-- Header Summary Row (Clean, NO gray background) -->
-                        <div class="d-flex flex-wrap align-items-center justify-content-between mb-3 p-3 rounded" style="border: 1px solid #e2e8f0; background: #ffffff;">
-                          <div class="mr-3 mb-2 mb-md-0">
-                            <small class="text-muted d-block">Supplier:</small>
-                            <div class="font-weight-bold text-dark d-flex align-items-center">
-                              {{ aiScan.result.supplier.name }}
-                              <span v-if="aiScan.result.supplier.matched" class="badge badge-success ml-2">Matched</span>
-                              <span v-else class="badge badge-warning text-dark ml-2">New Supplier</span>
-                            </div>
-                            <div v-if="!aiScan.result.supplier.matched" class="mt-1">
-                              <b-button type="button" size="sm" variant="outline-primary" class="py-0 px-2" style="font-size: 11px;" @click="quickCreateSupplierFromAi">
-                                + Quick Add Supplier
-                              </b-button>
-                            </div>
-                          </div>
+                      <!-- Right: Editable Bill Details & Products Match Table -->
+                      <b-col lg="8" md="12">
+                        <!-- Editable Header Details Card -->
+                        <div class="mb-3 p-3 rounded" style="border: 1px solid #e2e8f0; background: #ffffff;">
+                          <b-row>
+                            <!-- Supplier Selector / Editable New Supplier -->
+                            <b-col md="6" sm="12" class="mb-2">
+                              <div class="d-flex align-items-center justify-content-between mb-1">
+                                <small class="text-muted font-weight-bold">Supplier:</small>
+                                <div>
+                                  <span v-if="aiScan.result.supplier.matched" class="badge badge-success">Matched Existing</span>
+                                  <span v-else class="badge badge-warning text-dark">New Supplier</span>
+                                </div>
+                              </div>
+                              <v-select
+                                v-model="aiScan.result.supplier.id"
+                                :reduce="s => s.value"
+                                :options="suppliers.map(s => ({ label: s.name, value: s.id }))"
+                                placeholder="Select existing supplier or leave empty for new..."
+                                @input="onAiSupplierSelect"
+                              />
+                              <div v-if="!aiScan.result.supplier.id" class="mt-2 p-2 rounded" style="border: 1px dashed #f59e0b; background: #fffbeb;">
+                                <div class="d-flex align-items-center mb-1">
+                                  <b-form-input
+                                    size="sm"
+                                    v-model="aiScan.result.supplier.name"
+                                    placeholder="New Supplier Name"
+                                    class="mr-2"
+                                  />
+                                  <b-button type="button" size="sm" variant="outline-primary" class="text-nowrap" @click="quickCreateSupplierFromAi">
+                                    + Save
+                                  </b-button>
+                                </div>
+                                <b-form-input
+                                  size="sm"
+                                  v-model="aiScan.result.supplier.phone"
+                                  placeholder="Supplier Phone (optional)"
+                                />
+                              </div>
+                            </b-col>
 
-                          <div class="mr-3 mb-2 mb-md-0">
-                            <small class="text-muted d-block">Bill No / Ref:</small>
-                            <strong class="text-dark">{{ aiScan.result.invoice.ref || '---' }}</strong>
-                          </div>
+                            <!-- Warehouse -->
+                            <b-col md="6" sm="12" class="mb-2">
+                              <small class="text-muted font-weight-bold d-block mb-1">Warehouse:</small>
+                              <v-select
+                                v-model="purchase.warehouse_id"
+                                :reduce="w => w.value"
+                                :placeholder="$t('Choose_Warehouse')"
+                                :options="warehouses.map(w => ({ label: w.name, value: w.id }))"
+                              />
+                            </b-col>
 
-                          <div class="mr-3 mb-2 mb-md-0">
-                            <small class="text-muted d-block">Bill Date:</small>
-                            <strong class="text-dark">{{ aiScan.result.invoice.date || '---' }}</strong>
-                          </div>
+                            <!-- Bill No / Ref -->
+                            <b-col md="4" sm="12" class="mb-2 mb-md-0">
+                              <small class="text-muted font-weight-bold d-block mb-1">Bill No / Ref:</small>
+                              <b-form-input size="sm" v-model="aiScan.result.invoice.ref" placeholder="Invoice / Bill No" />
+                            </b-col>
 
-                          <div>
-                            <small class="text-muted d-block">Total Amount:</small>
-                            <strong class="text-success h6 mb-0">{{ currentUser.currency }} {{ (aiScan.result.financials.grand_total || 0).toFixed(2) }}</strong>
-                          </div>
+                            <!-- Bill Date -->
+                            <b-col md="4" sm="12" class="mb-2 mb-md-0">
+                              <small class="text-muted font-weight-bold d-block mb-1">Bill Date:</small>
+                              <b-form-input size="sm" type="date" v-model="aiScan.result.invoice.date" />
+                            </b-col>
+
+                            <!-- Purchase Status -->
+                            <b-col md="4" sm="12">
+                              <small class="text-muted font-weight-bold d-block mb-1">Status:</small>
+                              <v-select
+                                v-model="purchase.statut"
+                                :reduce="l => l.value"
+                                :clearable="false"
+                                :options="[
+                                  { label: 'received', value: 'received' },
+                                  { label: 'pending', value: 'pending' },
+                                  { label: 'ordered', value: 'ordered' }
+                                ]"
+                              />
+                            </b-col>
+                          </b-row>
                         </div>
 
                         <!-- Items Table Header -->
-                        <div class="d-flex align-items-center justify-content-between mb-2">
-                          <h6 class="font-weight-bold mb-0 text-primary">
-                            Extracted Products ({{ aiScan.result.items.length }} items)
-                          </h6>
-                          <div v-if="hasUnmatchedAiItems">
-                            <b-button type="button" size="sm" variant="warning" class="text-dark font-weight-bold py-1 px-2" style="font-size: 12px;" @click="quickCreateAllUnmatchedProducts">
-                              <i class="i-Add"></i> Create All {{ unmatchedAiItemsCount }} New Products
+                        <div class="d-flex flex-wrap align-items-center justify-content-between mb-2">
+                          <div>
+                            <h6 class="font-weight-bold mb-0 text-primary d-inline-block mr-2">
+                              Bill Items ({{ aiScan.result.items.length }})
+                            </h6>
+                            <span class="badge badge-success mr-1">{{ matchedAiItemsCount }} Matched</span>
+                            <span v-if="unmatchedAiItemsCount > 0" class="badge badge-warning text-dark">{{ unmatchedAiItemsCount }} New</span>
+                          </div>
+                          <div class="mt-1 mt-sm-0">
+                            <b-button type="button" size="sm" variant="outline-primary" class="py-1 px-2 mr-1" style="font-size: 12px;" @click="addAiManualItem">
+                              <i class="i-Add"></i> Add Item
+                            </b-button>
+                            <b-button
+                              v-if="hasUnmatchedAiItems"
+                              type="button"
+                              size="sm"
+                              variant="warning"
+                              class="text-dark font-weight-bold py-1 px-2"
+                              style="font-size: 12px;"
+                              @click="quickCreateAllUnmatchedProducts"
+                            >
+                              <i class="i-Add"></i> Create All {{ unmatchedAiItemsCount }} New
                             </b-button>
                           </div>
                         </div>
 
-                        <!-- Items Table -->
-                        <div class="table-responsive" style="max-height: 360px; overflow-y: auto;">
-                          <table class="table table-sm table-bordered table-hover">
-                            <thead class="bg-gray-200">
+                        <!-- Editable Items Table -->
+                        <div class="table-responsive" style="max-height: 340px; overflow-y: auto; border: 1px solid #e2e8f0; border-radius: 6px;">
+                          <table class="table table-sm table-bordered table-hover mb-0">
+                            <thead class="bg-gray-200" style="position: sticky; top: 0; z-index: 2;">
                               <tr>
-                                <th>Item Description</th>
-                                <th>Code / Barcode</th>
-                                <th style="width: 80px;">Qty</th>
-                                <th style="width: 100px;">Unit Cost</th>
-                                <th style="width: 100px;">Subtotal</th>
-                                <th>Status</th>
-                                <th style="width: 40px;"></th>
+                                <th style="width: 32px;">#</th>
+                                <th style="min-width: 260px;">Product / Match Existing or Edit New</th>
+                                <th style="width: 78px;">Qty</th>
+                                <th style="width: 92px;">Unit Cost</th>
+                                <th style="width: 72px;">Disc</th>
+                                <th style="width: 68px;">Tax %</th>
+                                <th style="width: 90px;">Subtotal</th>
+                                <th style="width: 36px;"></th>
                               </tr>
                             </thead>
                             <tbody>
                               <tr v-for="(item, idx) in aiScan.result.items" :key="'ai-item-' + idx">
+                                <td class="text-center text-muted align-middle">{{ idx + 1 }}</td>
                                 <td>
-                                  <div class="font-weight-bold">{{ item.name }}</div>
-                                  <small class="text-muted" v-if="item.matched && item.extracted_name && item.extracted_name !== item.name">
-                                    Receipt: {{ item.extracted_name }}
-                                  </small>
-                                </td>
-                                <td>
-                                  <small class="badge badge-light">{{ item.code || '---' }}</small>
+                                  <!-- Matched State -->
+                                  <div v-if="item.matched">
+                                    <div class="d-flex align-items-center justify-content-between">
+                                      <span class="font-weight-bold text-dark" style="font-size: 13px;">{{ item.name }}</span>
+                                      <span class="badge badge-success ml-1 text-nowrap">
+                                        <i class="i-Yes"></i> Matched<span v-if="item.match_score && item.match_score < 100"> ({{ item.match_score }}%)</span>
+                                      </span>
+                                    </div>
+                                    <div class="d-flex flex-wrap align-items-center mt-1" style="gap: 6px;">
+                                      <small class="badge badge-light border">{{ item.code }}</small>
+                                      <small v-if="item.extracted_name && item.extracted_name !== item.name" class="text-muted">
+                                        Bill: "{{ item.extracted_name }}"
+                                      </small>
+                                    </div>
+                                    <div class="mt-1 d-flex align-items-center" style="gap: 8px;">
+                                      <a href="javascript:void(0)" class="text-primary small font-weight-bold" @click="toggleAiProductPicker(idx, item)">
+                                        <i class="i-Search-People"></i> Change Product
+                                      </a>
+                                      <a href="javascript:void(0)" class="text-warning small font-weight-bold" @click="unlinkAiProduct(item)">
+                                        Make New Instead
+                                      </a>
+                                    </div>
+                                  </div>
+
+                                  <!-- Unmatched / New Product Editable State -->
+                                  <div v-else>
+                                    <div class="d-flex align-items-center mb-1" style="gap: 4px;">
+                                      <b-form-input
+                                        size="sm"
+                                        v-model="item.name"
+                                        placeholder="New Product Name"
+                                      />
+                                      <b-form-input
+                                        size="sm"
+                                        v-model="item.code"
+                                        placeholder="Auto SKU"
+                                        style="max-width: 105px;"
+                                      />
+                                    </div>
+                                    <div class="d-flex flex-wrap align-items-center" style="gap: 6px;">
+                                      <span class="badge badge-warning text-dark">New</span>
+                                      <b-button
+                                        type="button"
+                                        size="sm"
+                                        variant="outline-info"
+                                        class="py-0 px-2"
+                                        style="font-size: 11px;"
+                                        @click="toggleAiProductPicker(idx, item)"
+                                      >
+                                        Link Existing Product
+                                      </b-button>
+                                      <b-button
+                                        type="button"
+                                        size="sm"
+                                        variant="outline-primary"
+                                        class="py-0 px-2"
+                                        style="font-size: 11px;"
+                                        @click="quickCreateProductFromAi(item, idx)"
+                                      >
+                                        + Create Now
+                                      </b-button>
+                                    </div>
+                                    <!-- Smart Close-Match Suggestions -->
+                                    <div v-if="item.suggestions && item.suggestions.length > 0 && aiScan.pickerIdx !== idx" class="mt-1">
+                                      <small class="text-muted d-block" style="font-size: 11px;">Possible matches (click to link):</small>
+                                      <div class="d-flex flex-wrap" style="gap: 4px;">
+                                        <b-button
+                                          v-for="(sug, sIdx) in item.suggestions.slice(0, 3)"
+                                          :key="'sug-' + idx + '-' + sIdx"
+                                          type="button"
+                                          size="sm"
+                                          variant="outline-success"
+                                          class="py-0 px-1"
+                                          style="font-size: 11px;"
+                                          @click="linkAiProductToItem(item, sug)"
+                                        >
+                                          {{ sug.name }} ({{ sug.score }}%)
+                                        </b-button>
+                                      </div>
+                                    </div>
+                                  </div>
+
+                                  <!-- Inline Searchable Existing Product Picker -->
+                                  <div v-if="aiScan.pickerIdx === idx" class="mt-2 p-2 rounded" style="border: 1px solid #6366f1; background: #f8fafc;">
+                                    <div class="d-flex align-items-center mb-1" style="gap: 4px;">
+                                      <b-form-input
+                                        size="sm"
+                                        v-model="aiScan.pickerQuery"
+                                        placeholder="Type product name or code to search..."
+                                        @input="onAiProductSearchInput"
+                                      />
+                                      <b-button type="button" size="sm" variant="outline-secondary" class="py-0 px-2" @click="closeAiProductPicker">
+                                        Close
+                                      </b-button>
+                                    </div>
+                                    <div v-if="aiScan.pickerLoading" class="small text-muted py-1">Searching products...</div>
+                                    <div v-else style="max-height: 150px; overflow-y: auto;">
+                                      <div
+                                        v-for="(cand, cIdx) in aiScan.pickerResults"
+                                        :key="'pick-' + idx + '-' + cIdx"
+                                        class="d-flex align-items-center justify-content-between p-1 border-bottom"
+                                        style="cursor: pointer; font-size: 12px;"
+                                        @click="linkAiProductToItem(item, cand)"
+                                      >
+                                        <div>
+                                          <strong class="text-dark">{{ cand.name }}</strong>
+                                          <span class="badge badge-light border ml-1">{{ cand.code }}</span>
+                                          <span v-if="cand.score" class="badge badge-info ml-1">{{ cand.score }}%</span>
+                                        </div>
+                                        <span class="text-primary font-weight-bold text-nowrap ml-2">Select</span>
+                                      </div>
+                                      <div v-if="aiScan.pickerResults.length === 0" class="small text-muted py-1">
+                                        No matching products found.
+                                      </div>
+                                    </div>
+                                  </div>
                                 </td>
                                 <td>
                                   <b-form-input size="sm" type="number" v-model.number="item.quantity" min="0.01" step="any" @input="recalcAiItem(item)" />
@@ -289,39 +462,69 @@
                                 <td>
                                   <b-form-input size="sm" type="number" v-model.number="item.cost" min="0" step="any" @input="recalcAiItem(item)" />
                                 </td>
-                                <td class="font-weight-bold text-dark">
-                                  {{ (item.subtotal || 0).toFixed(2) }}
+                                <td>
+                                  <b-form-input size="sm" type="number" v-model.number="item.discount" min="0" step="any" @input="recalcAiItem(item)" />
                                 </td>
                                 <td>
-                                  <span v-if="item.matched" class="badge badge-success">
-                                    <i class="i-Yes"></i> Matched
-                                  </span>
-                                  <div v-else>
-                                    <span class="badge badge-warning text-dark mb-1">New Product</span>
-                                    <b-button type="button" size="sm" variant="outline-primary" class="py-0 px-1 d-block" style="font-size: 11px;" @click="quickCreateProductFromAi(item, idx)">
-                                      + Create
-                                    </b-button>
-                                  </div>
+                                  <b-form-input size="sm" type="number" v-model.number="item.tax_percent" min="0" step="any" @input="recalcAiItem(item)" />
                                 </td>
-                                <td class="text-center">
+                                <td class="font-weight-bold text-dark align-middle text-right">
+                                  {{ (Number(item.subtotal) || 0).toFixed(2) }}
+                                </td>
+                                <td class="text-center align-middle">
                                   <i class="i-Close-Window text-danger cursor-pointer" title="Remove" @click="removeAiItem(idx)"></i>
+                                </td>
+                              </tr>
+                              <tr v-if="aiScan.result.items.length === 0">
+                                <td colspan="8" class="text-center text-muted py-3">
+                                  No items yet. Click "+ Add Item" above to add a product.
                                 </td>
                               </tr>
                             </tbody>
                           </table>
                         </div>
 
-                        <!-- Financials Summary / Footer (Clean, NO gray background) -->
-                        <div class="d-flex align-items-center justify-content-between p-3 rounded mt-3" style="border-top: 1px solid #e2e8f0; background: #ffffff;">
-                          <div>
-                            <span class="text-muted mr-3">Discount: <strong>{{ (aiScan.result.financials.discount || 0).toFixed(2) }}</strong></span>
-                            <span class="text-muted mr-3">Tax: <strong>{{ (aiScan.result.financials.tax_amount || 0).toFixed(2) }}</strong></span>
-                            <span class="text-muted">Grand Total: <strong class="text-success">{{ currentUser.currency }} {{ (aiScan.result.financials.grand_total || 0).toFixed(2) }}</strong></span>
+                        <!-- Editable Financials & Notes -->
+                        <div class="p-3 rounded mt-2" style="border: 1px solid #e2e8f0; background: #ffffff;">
+                          <b-row>
+                            <b-col md="3" sm="6" class="mb-2">
+                              <small class="text-muted font-weight-bold d-block">Discount:</small>
+                              <b-form-input size="sm" type="number" min="0" step="any" v-model.number="aiScan.result.financials.discount" @input="recalcAiTotals" />
+                            </b-col>
+                            <b-col md="3" sm="6" class="mb-2">
+                              <small class="text-muted font-weight-bold d-block">Order Tax %:</small>
+                              <b-form-input size="sm" type="number" min="0" step="any" v-model.number="aiScan.result.financials.tax_rate" @input="recalcAiTotalsFromRate" />
+                            </b-col>
+                            <b-col md="3" sm="6" class="mb-2">
+                              <small class="text-muted font-weight-bold d-block">Tax Amount:</small>
+                              <b-form-input size="sm" type="number" min="0" step="any" v-model.number="aiScan.result.financials.tax_amount" @input="recalcAiTotals" />
+                            </b-col>
+                            <b-col md="3" sm="6" class="mb-2">
+                              <small class="text-muted font-weight-bold d-block">Shipping:</small>
+                              <b-form-input size="sm" type="number" min="0" step="any" v-model.number="aiScan.result.financials.shipping" @input="recalcAiTotals" />
+                            </b-col>
+                            <b-col md="12">
+                              <b-form-input size="sm" v-model="aiScan.result.financials.notes" placeholder="Bill notes / payment terms (optional)..." />
+                            </b-col>
+                          </b-row>
+                        </div>
+
+                        <!-- Footer Actions -->
+                        <div class="d-flex flex-wrap align-items-center justify-content-between pt-3 mt-2" style="border-top: 1px solid #e2e8f0;">
+                          <div class="mb-2 mb-sm-0">
+                            <span class="text-muted mr-3">Items Subtotal: <strong>{{ currentUser.currency }} {{ (Number(aiScan.result.financials.subtotal) || 0).toFixed(2) }}</strong></span>
+                            <span class="text-muted">Grand Total: <strong class="text-success h5 mb-0">{{ currentUser.currency }} {{ (Number(aiScan.result.financials.grand_total) || 0).toFixed(2) }}</strong></span>
                           </div>
                           <div>
-                            <b-button type="button" variant="secondary" class="mr-2 btn-pill" @click="$bvModal.hide('ai_bill_scan_modal')">Cancel</b-button>
-                            <b-button type="button" variant="success" class="btn-pill font-weight-bold px-4 shadow" @click="applyAiResultsToPurchase">
-                              <i class="i-Check mr-1"></i> Apply to Purchase Form
+                            <b-button type="button" variant="secondary" class="mr-2 btn-pill" :disabled="aiScan.applying" @click="$bvModal.hide('ai_bill_scan_modal')">Cancel</b-button>
+                            <b-button type="button" variant="success" class="btn-pill font-weight-bold px-4 shadow" :disabled="aiScan.applying || aiScan.result.items.length === 0" @click="applyAiResultsToPurchase">
+                              <span v-if="aiScan.applying">
+                                <span class="spinner-border spinner-border-sm mr-1" role="status"></span>
+                                Applying...
+                              </span>
+                              <span v-else>
+                                <i class="i-Check mr-1"></i> Apply to Purchase Form
+                              </span>
                             </b-button>
                           </div>
                         </div>
@@ -1187,6 +1390,7 @@ export default {
       // AI Bill Scanner
       aiScan: {
         loading: false,
+        applying: false,
         configured: false,
         provider: 'openai',
         apiKey: '',
@@ -1196,6 +1400,11 @@ export default {
         filePreview: null,
         fileType: 'image',
         result: null,
+        pickerIdx: null,
+        pickerQuery: '',
+        pickerLoading: false,
+        pickerResults: [],
+        pickerTimer: null,
         quota: {
           monthly_limit: 250,
           used: 0,
@@ -1298,6 +1507,10 @@ export default {
     hasUnmatchedAiItems() {
       if (!this.aiScan.result || !Array.isArray(this.aiScan.result.items)) return false;
       return this.aiScan.result.items.some(i => !i.matched);
+    },
+    matchedAiItemsCount() {
+      if (!this.aiScan.result || !Array.isArray(this.aiScan.result.items)) return 0;
+      return this.aiScan.result.items.filter(i => i.matched).length;
     },
     unmatchedAiItemsCount() {
       if (!this.aiScan.result || !Array.isArray(this.aiScan.result.items)) return 0;
@@ -2075,46 +2288,247 @@ export default {
     },
 
     recalcAiItem(item) {
-      item.subtotal = (Number(item.quantity) || 0) * (Number(item.cost) || 0);
-      if (this.aiScan.result && this.aiScan.result.financials) {
-        const sum = this.aiScan.result.items.reduce((s, i) => s + (Number(i.subtotal) || 0), 0);
-        this.aiScan.result.financials.subtotal = sum;
-        this.aiScan.result.financials.grand_total = sum - (this.aiScan.result.financials.discount || 0) + (this.aiScan.result.financials.tax_amount || 0);
+      const qty = Math.max(Number(item.quantity) || 0, 0);
+      const unitCost = Math.max(Number(item.cost) || 0, 0);
+      const disc = Math.max(Number(item.discount) || 0, 0);
+      const taxPct = Math.max(Number(item.tax_percent) || 0, 0);
+
+      const netCost = Math.max(unitCost - disc, 0);
+      const taxPerUnit = (netCost * taxPct) / 100;
+
+      item.Unit_cost = unitCost;
+      item.DiscountNet = disc;
+      item.Net_cost = netCost;
+      item.taxe = taxPerUnit;
+      item.subtotal = (qty * netCost) + (qty * taxPerUnit);
+
+      this.recalcAiTotals();
+    },
+
+    recalcAiTotals() {
+      if (!this.aiScan.result || !this.aiScan.result.financials) return;
+      const fin = this.aiScan.result.financials;
+      const sum = (this.aiScan.result.items || []).reduce((s, i) => s + (Number(i.subtotal) || 0), 0);
+      fin.subtotal = sum;
+      const disc = Number(fin.discount) || 0;
+      const ship = Number(fin.shipping) || 0;
+      const taxAmt = Number(fin.tax_amount) || 0;
+      fin.grand_total = Math.max(0, (sum - disc) + taxAmt + ship);
+    },
+
+    recalcAiTotalsFromRate() {
+      if (!this.aiScan.result || !this.aiScan.result.financials) return;
+      const fin = this.aiScan.result.financials;
+      const sum = (this.aiScan.result.items || []).reduce((s, i) => s + (Number(i.subtotal) || 0), 0);
+      const afterDisc = Math.max(0, sum - (Number(fin.discount) || 0));
+      fin.tax_amount = Number(((afterDisc * (Number(fin.tax_rate) || 0)) / 100).toFixed(2));
+      this.recalcAiTotals();
+    },
+
+    onAiSupplierSelect(supplierId) {
+      if (!this.aiScan.result || !this.aiScan.result.supplier) return;
+      const s = this.aiScan.result.supplier;
+      if (supplierId) {
+        const found = (this.suppliers || []).find(sup => sup.id === supplierId);
+        s.id = supplierId;
+        s.name = found ? found.name : s.name;
+        s.matched = true;
+        s.is_new = false;
+        this.purchase.supplier_id = supplierId;
+      } else {
+        s.id = null;
+        s.name = s.extracted_name || '';
+        s.matched = false;
+        s.is_new = true;
       }
     },
 
+    addAiManualItem() {
+      if (!this.aiScan.result) return;
+      if (!Array.isArray(this.aiScan.result.items)) {
+        this.$set(this.aiScan.result, 'items', []);
+      }
+      const newIdx = this.aiScan.result.items.length;
+      this.aiScan.result.items.push({
+        detail_id: newIdx + 1,
+        matched: false,
+        is_new: true,
+        match_score: 0,
+        match_type: 'manual',
+        product_id: null,
+        product_variant_id: null,
+        name: '',
+        code: '',
+        extracted_name: '',
+        extracted_code: '',
+        quantity: 1,
+        cost: 0,
+        Unit_cost: 0,
+        Net_cost: 0,
+        fix_cost: 0,
+        discount: 0,
+        DiscountNet: 0,
+        discount_Method: '2',
+        tax_percent: 0,
+        taxe: 0,
+        tax_method: '1',
+        unitPurchase: 'pc',
+        purchase_unit_id: 1,
+        stock: 0,
+        subtotal: 0,
+        is_imei: false,
+        is_batch_tracked: false,
+        batches: [],
+        suggestions: []
+      });
+      this.toggleAiProductPicker(newIdx, this.aiScan.result.items[newIdx]);
+    },
+
+    toggleAiProductPicker(idx, item) {
+      if (this.aiScan.pickerIdx === idx) {
+        this.closeAiProductPicker();
+        return;
+      }
+      this.aiScan.pickerIdx = idx;
+      const initialQ = (item && (item.extracted_name || item.name)) ? (item.extracted_name || item.name) : '';
+      this.aiScan.pickerQuery = initialQ;
+      this.fetchAiPickerProducts(initialQ, item);
+    },
+
+    closeAiProductPicker() {
+      this.aiScan.pickerIdx = null;
+      this.aiScan.pickerQuery = '';
+      this.aiScan.pickerResults = [];
+      if (this.aiScan.pickerTimer) {
+        clearTimeout(this.aiScan.pickerTimer);
+        this.aiScan.pickerTimer = null;
+      }
+    },
+
+    onAiProductSearchInput() {
+      if (this.aiScan.pickerTimer) {
+        clearTimeout(this.aiScan.pickerTimer);
+      }
+      const q = this.aiScan.pickerQuery || '';
+      const currentItem = (this.aiScan.result && this.aiScan.result.items)
+        ? this.aiScan.result.items[this.aiScan.pickerIdx]
+        : null;
+      this.aiScan.pickerTimer = setTimeout(() => {
+        this.fetchAiPickerProducts(q, currentItem);
+      }, 250);
+    },
+
+    fetchAiPickerProducts(q, item) {
+      this.aiScan.pickerLoading = true;
+      axios.get('purchase-ai/search-products', {
+        params: {
+          q: q || '',
+          warehouse_id: this.purchase.warehouse_id || ''
+        },
+        meta: { skipAuthRedirect: true }
+      })
+      .then(({ data }) => {
+        this.aiScan.pickerLoading = false;
+        const apiList = (data && Array.isArray(data.products)) ? data.products : [];
+        const sugs = (item && Array.isArray(item.suggestions) && (!q || q === (item.extracted_name || item.name)))
+          ? item.suggestions
+          : [];
+        // Merge suggestions on top without duplicates
+        const seen = new Set();
+        const merged = [];
+        [...sugs, ...apiList].forEach(p => {
+          const key = `${p.product_id}:${p.product_variant_id || 0}`;
+          if (!seen.has(key)) {
+            seen.add(key);
+            merged.push(p);
+          }
+        });
+        this.aiScan.pickerResults = merged;
+      })
+      .catch(() => {
+        this.aiScan.pickerLoading = false;
+        this.aiScan.pickerResults = (item && Array.isArray(item.suggestions)) ? item.suggestions : [];
+      });
+    },
+
+    linkAiProductToItem(item, prod) {
+      if (!item || !prod) return;
+      this.$set(item, 'product_id', prod.product_id || prod.id);
+      this.$set(item, 'product_variant_id', prod.product_variant_id || null);
+      this.$set(item, 'name', prod.name);
+      this.$set(item, 'code', prod.code || '');
+      this.$set(item, 'unitPurchase', prod.unitPurchase || 'pc');
+      this.$set(item, 'purchase_unit_id', prod.purchase_unit_id || 1);
+      this.$set(item, 'stock', Number(prod.stock) || 0);
+      this.$set(item, 'is_imei', !!prod.is_imei);
+      this.$set(item, 'is_batch_tracked', !!prod.is_batch_tracked);
+      this.$set(item, 'tax_method', prod.tax_method || '1');
+      if (!(Number(item.cost) > 0) && Number(prod.cost) > 0) {
+        this.$set(item, 'cost', Number(prod.cost));
+      }
+      this.$set(item, 'fix_cost', Number(prod.cost) || Number(item.cost) || 0);
+      this.$set(item, 'matched', true);
+      this.$set(item, 'is_new', false);
+      this.$set(item, 'match_score', prod.score || 100);
+      this.recalcAiItem(item);
+      this.closeAiProductPicker();
+    },
+
+    unlinkAiProduct(item) {
+      if (!item) return;
+      this.$set(item, 'matched', false);
+      this.$set(item, 'is_new', true);
+      this.$set(item, 'product_id', null);
+      this.$set(item, 'product_variant_id', null);
+      this.$set(item, 'name', item.extracted_name || item.name);
+      this.$set(item, 'code', item.extracted_code || '');
+      this.$set(item, 'match_score', 0);
+    },
+
     removeAiItem(index) {
+      if (this.aiScan.pickerIdx === index) {
+        this.closeAiProductPicker();
+      }
       if (this.aiScan.result && this.aiScan.result.items) {
         this.aiScan.result.items.splice(index, 1);
-        if (this.aiScan.result.financials) {
-          const sum = this.aiScan.result.items.reduce((s, i) => s + (Number(i.subtotal) || 0), 0);
-          this.aiScan.result.financials.subtotal = sum;
-          this.aiScan.result.financials.grand_total = sum - (this.aiScan.result.financials.discount || 0) + (this.aiScan.result.financials.tax_amount || 0);
-        }
+        this.recalcAiTotals();
       }
     },
 
     quickCreateProductFromAi(item, index) {
+      if (!item.name || !String(item.name).trim()) {
+        this.makeToast('warning', 'Please enter a product name first', 'Warning');
+        return;
+      }
       NProgress.start();
       axios.post('purchase-ai/quick-create-product', {
-        name: item.name,
-        cost: item.cost,
+        name: String(item.name).trim(),
+        cost: Number(item.cost) || 0,
         code: item.code || '',
         warehouse_id: this.purchase.warehouse_id || null
       }, { meta: { skipAuthRedirect: true } })
       .then(({ data }) => {
         NProgress.done();
         if (data.success && data.product) {
-          item.product_id = data.product.id;
-          item.code = data.product.code;
-          item.unitPurchase = data.product.unitPurchase || 'pc';
-          item.purchase_unit_id = data.product.purchase_unit_id || 1;
-          item.matched = true;
-          item.is_new = false;
-          this.makeToast('success', `Product "${data.product.name}" created!`, 'Success');
+          this.$set(item, 'product_id', data.product.id);
+          this.$set(item, 'name', data.product.name);
+          this.$set(item, 'code', data.product.code);
+          this.$set(item, 'unitPurchase', data.product.unitPurchase || 'pc');
+          this.$set(item, 'purchase_unit_id', data.product.purchase_unit_id || 1);
+          this.$set(item, 'tax_percent', Number(item.tax_percent) || Number(data.product.tax_percent) || 0);
+          this.$set(item, 'tax_method', data.product.tax_method || '1');
+          this.$set(item, 'is_imei', !!data.product.is_imei);
+          this.$set(item, 'is_batch_tracked', !!data.product.is_batch_tracked);
+          this.$set(item, 'matched', true);
+          this.$set(item, 'is_new', false);
+          this.$set(item, 'match_score', 100);
+          const msg = data.reused_existing
+            ? `Linked existing product "${data.product.name}"!`
+            : `Product "${data.product.name}" created!`;
+          this.makeToast('success', msg, 'Success');
         }
       })
-      .catch((err) => {
+      .catch(() => {
         NProgress.done();
         this.makeToast('danger', 'Failed to create product', 'Error');
       });
@@ -2122,44 +2536,55 @@ export default {
 
     async quickCreateAllUnmatchedProducts() {
       if (!this.aiScan.result || !this.aiScan.result.items) return;
-      const unmatched = this.aiScan.result.items.filter(i => !i.matched);
+      const unmatched = this.aiScan.result.items.filter(i => !i.matched && i.name && String(i.name).trim());
       if (unmatched.length === 0) return;
 
       NProgress.start();
       let created = 0;
+      let reused = 0;
       for (const item of unmatched) {
         try {
           const { data } = await axios.post('purchase-ai/quick-create-product', {
-            name: item.name,
-            cost: item.cost,
+            name: String(item.name).trim(),
+            cost: Number(item.cost) || 0,
             code: item.code || '',
             warehouse_id: this.purchase.warehouse_id || null
           }, { meta: { skipAuthRedirect: true } });
           if (data.success && data.product) {
-            item.product_id = data.product.id;
-            item.code = data.product.code;
-            item.unitPurchase = data.product.unitPurchase || 'pc';
-            item.purchase_unit_id = data.product.purchase_unit_id || 1;
-            item.matched = true;
-            item.is_new = false;
-            created++;
+            this.$set(item, 'product_id', data.product.id);
+            this.$set(item, 'name', data.product.name);
+            this.$set(item, 'code', data.product.code);
+            this.$set(item, 'unitPurchase', data.product.unitPurchase || 'pc');
+            this.$set(item, 'purchase_unit_id', data.product.purchase_unit_id || 1);
+            this.$set(item, 'tax_percent', Number(item.tax_percent) || Number(data.product.tax_percent) || 0);
+            this.$set(item, 'tax_method', data.product.tax_method || '1');
+            this.$set(item, 'is_imei', !!data.product.is_imei);
+            this.$set(item, 'is_batch_tracked', !!data.product.is_batch_tracked);
+            this.$set(item, 'matched', true);
+            this.$set(item, 'is_new', false);
+            this.$set(item, 'match_score', 100);
+            if (data.reused_existing) reused++; else created++;
           }
         } catch (e) {
           console.error(e);
         }
       }
       NProgress.done();
-      this.makeToast('success', `Created ${created} new products!`, 'Success');
+      this.makeToast('success', `Processed: ${created} created, ${reused} linked to existing!`, 'Success');
     },
 
     async quickCreateSupplierFromAi() {
       if (!this.aiScan.result || !this.aiScan.result.supplier) return;
       const s = this.aiScan.result.supplier;
+      if (!s.name || !String(s.name).trim()) {
+        this.makeToast('warning', 'Please enter a supplier name', 'Warning');
+        return;
+      }
 
       NProgress.start();
       try {
         const { data } = await axios.post('purchase-ai/quick-create-supplier', {
-          name: s.name,
+          name: String(s.name).trim(),
           phone: s.phone,
           tax_number: s.tax_number,
           adresse: s.address
@@ -2168,11 +2593,14 @@ export default {
 
         if (data.success && data.supplier) {
           s.id = data.supplier.id;
+          s.name = data.supplier.name;
           s.matched = true;
           s.is_new = false;
-          this.suppliers.push({ id: data.supplier.id, name: data.supplier.name, value: data.supplier.id });
+          if (!this.suppliers.some(sup => sup.id === data.supplier.id)) {
+            this.suppliers.push({ id: data.supplier.id, name: data.supplier.name, value: data.supplier.id });
+          }
           this.purchase.supplier_id = data.supplier.id;
-          this.makeToast('success', `Supplier "${data.supplier.name}" created and selected!`, 'Success');
+          this.makeToast('success', `Supplier "${data.supplier.name}" selected!`, 'Success');
         }
       } catch (e) {
         NProgress.done();
@@ -2181,113 +2609,125 @@ export default {
     },
 
     async applyAiResultsToPurchase() {
-      if (!this.aiScan.result) return;
+      if (!this.aiScan.result || this.aiScan.applying) return;
       const res = this.aiScan.result;
+      this.aiScan.applying = true;
 
-      // Auto-create supplier if new and not created yet
-      if (res.supplier && !res.supplier.id && res.supplier.name && res.supplier.name !== 'Unknown Supplier') {
-        await this.quickCreateSupplierFromAi();
-      }
-
-      // Auto-create any remaining unmatched products so none are missed
-      const unmatched = (res.items || []).filter(i => !i.product_id);
-      if (unmatched.length > 0) {
-        await this.quickCreateAllUnmatchedProducts();
-      }
-
-      // 1. Supplier
-      if (res.supplier && res.supplier.id) {
-        this.purchase.supplier_id = res.supplier.id;
-      }
-
-      // 2. Invoice Date & Supplier Bill details
-      if (res.invoice) {
-        if (res.invoice.date) {
-          this.purchase.date = res.invoice.date;
-          this.purchase.supplier_bill_date = res.invoice.date;
+      try {
+        // Auto-create supplier if new and not selected yet
+        if (res.supplier && !res.supplier.id && res.supplier.name && res.supplier.name !== 'Unknown Supplier') {
+          await this.quickCreateSupplierFromAi();
         }
-        if (res.invoice.ref) {
-          this.purchase.supplier_bill_no = res.invoice.ref;
-        }
-      }
 
-      // 3. Discount, Tax, Shipping, Notes
-      if (res.financials) {
-        if (res.financials.discount > 0) {
-          this.purchase.discount = Number(res.financials.discount);
+        // Auto-create any remaining unmatched products so none are missed
+        const unmatched = (res.items || []).filter(i => !i.product_id && i.name && String(i.name).trim());
+        if (unmatched.length > 0) {
+          await this.quickCreateAllUnmatchedProducts();
         }
-        if (res.financials.tax_rate > 0) {
-          this.purchase.tax_rate = Number(res.financials.tax_rate);
-        }
-        if (res.financials.shipping > 0) {
-          this.purchase.shipping = Number(res.financials.shipping);
-        }
-        if (res.financials.notes) {
-          this.purchase.notes = this.purchase.notes
-            ? `${this.purchase.notes}\n${res.financials.notes}`
-            : res.financials.notes;
-        }
-      }
 
-      // 4. Items
-      const items = res.items || [];
-      let added = 0;
+        // 1. Supplier
+        if (res.supplier && res.supplier.id) {
+          this.purchase.supplier_id = res.supplier.id;
+        }
 
-      items.forEach(item => {
-        if (item.product_id) {
-          const existing = this.details.find(d => d.product_id === item.product_id);
-          if (existing) {
-            existing.quantity = (Number(existing.quantity) || 0) + (Number(item.quantity) || 1);
-            existing.cost = Number(item.cost) || existing.cost;
-            existing.Unit_cost = Number(item.cost) || existing.Unit_cost;
-            existing.Net_cost = Number(item.cost) || existing.Net_cost;
-          } else {
-            const detail_id = this.details.length > 0
-              ? Math.max(...this.details.map(d => d.detail_id)) + 1
-              : 1;
-
-            this.details.push({
-              detail_id,
-              product_id: item.product_id,
-              product_variant_id: item.product_variant_id || null,
-              name: item.name,
-              code: item.code || '',
-              quantity: Number(item.quantity) || 1,
-              cost: Number(item.cost) || 0,
-              Unit_cost: Number(item.cost) || 0,
-              Net_cost: Number(item.cost) || 0,
-              fix_cost: Number(item.cost) || 0,
-              discount: Number(item.discount) || 0,
-              DiscountNet: Number(item.discount) || 0,
-              discount_Method: '2',
-              tax_percent: Number(item.tax_percent) || 0,
-              taxe: 0,
-              tax_method: '1',
-              unitPurchase: item.unitPurchase || 'pc',
-              purchase_unit_id: item.purchase_unit_id || 1,
-              stock: 0,
-              subtotal: Number(item.subtotal) || ((Number(item.quantity) || 1) * (Number(item.cost) || 0)),
-              is_imei: false,
-              imei_number: item.imei_number || '',
-              is_batch_tracked: false,
-              batches: []
-            });
-            added++;
+        // 2. Invoice Date & Supplier Bill details
+        if (res.invoice) {
+          if (res.invoice.date) {
+            this.purchase.date = res.invoice.date;
+            this.purchase.supplier_bill_date = res.invoice.date;
+          }
+          if (res.invoice.ref != null) {
+            this.purchase.supplier_bill_no = res.invoice.ref;
           }
         }
-      });
 
-      this.Calcul_Total();
-      this.$bvModal.hide('ai_bill_scan_modal');
+        // 3. Discount, Tax, Shipping, Notes
+        if (res.financials) {
+          this.purchase.discount = Number(res.financials.discount) || 0;
+          this.purchase.tax_rate = Number(res.financials.tax_rate) || 0;
+          this.purchase.shipping = Number(res.financials.shipping) || 0;
+          if (res.financials.notes && String(res.financials.notes).trim()) {
+            this.purchase.notes = res.financials.notes;
+          }
+        }
 
-      this.makeToast(
-        'success',
-        `Successfully applied bill data! ${added} item(s) added to purchase form.`,
-        'AI Scanner'
-      );
+        // 4. Items
+        const items = res.items || [];
+        let added = 0;
+
+        items.forEach(item => {
+          if (item.product_id) {
+            const qty = Math.max(Number(item.quantity) || 1, 0.01);
+            const unitCost = Math.max(Number(item.cost) || 0, 0);
+            const disc = Math.max(Number(item.discount) || 0, 0);
+            const taxPct = Math.max(Number(item.tax_percent) || 0, 0);
+            const taxMethod = item.tax_method || '1';
+            const netCost = Math.max(unitCost - disc, 0);
+            const taxPerUnit = (netCost * taxPct) / 100;
+
+            const existing = this.details.find(
+              d => d.product_id === item.product_id && (d.product_variant_id || null) === (item.product_variant_id || null)
+            );
+            if (existing) {
+              existing.quantity = (Number(existing.quantity) || 0) + qty;
+              existing.cost = unitCost || existing.cost;
+              existing.Unit_cost = unitCost || existing.Unit_cost;
+              existing.DiscountNet = disc;
+              existing.Net_cost = netCost || existing.Net_cost;
+              existing.tax_percent = taxPct;
+              existing.taxe = taxPerUnit;
+            } else {
+              const detail_id = this.details.length > 0
+                ? Math.max(...this.details.map(d => d.detail_id)) + 1
+                : 1;
+
+              this.details.push({
+                detail_id,
+                product_id: item.product_id,
+                product_variant_id: item.product_variant_id || null,
+                name: item.name,
+                code: item.code || '',
+                quantity: qty,
+                cost: unitCost,
+                Unit_cost: unitCost,
+                Net_cost: netCost,
+                fix_cost: Number(item.fix_cost) || unitCost,
+                discount: disc,
+                DiscountNet: disc,
+                discount_Method: '2',
+                tax_percent: taxPct,
+                taxe: taxPerUnit,
+                tax_method: taxMethod,
+                unitPurchase: item.unitPurchase || 'pc',
+                purchase_unit_id: item.purchase_unit_id || 1,
+                stock: Number(item.stock) || 0,
+                subtotal: (qty * netCost) + (qty * taxPerUnit),
+                is_imei: !!item.is_imei,
+                imei_number: item.imei_number || '',
+                is_batch_tracked: !!item.is_batch_tracked,
+                batches: []
+              });
+              added++;
+            }
+          }
+        });
+
+        this.Calcul_Total();
+        this.closeAiProductPicker();
+        this.$bvModal.hide('ai_bill_scan_modal');
+
+        this.makeToast(
+          'success',
+          `Successfully applied bill data! ${added} item(s) added to purchase form.`,
+          'AI Scanner'
+        );
+      } finally {
+        this.aiScan.applying = false;
+      }
     },
 
     resetAiScanner() {
+      this.closeAiProductPicker();
       this.aiScan.result = null;
       this.aiScan.file = null;
       this.aiScan.filePreview = null;

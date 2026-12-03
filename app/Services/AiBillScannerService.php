@@ -4,6 +4,7 @@ namespace App\Services;
 
 use App\Models\Product;
 use App\Models\ProductVariant;
+use App\Models\product_warehouse;
 use App\Models\Provider;
 use App\Models\Setting;
 use Exception;
@@ -826,137 +827,100 @@ PROMPT;
     }
 
     /**
-     * Match extracted supplier and products with the database.
+     * Match extracted supplier and products with the database using multi-stage
+     * code, normalized text, bidirectional containment, and token/fuzzy scoring.
      */
     public function matchWithInventory(array $data, ?int $warehouseId = null): array
     {
         // 1. Supplier Matching
         $supplierData = $data['supplier'] ?? [];
-        $supplierName = trim($supplierData['name'] ?? '');
-        $supplierPhone = trim($supplierData['phone'] ?? '');
+        $supplierName = trim((string) ($supplierData['name'] ?? ''));
+        $supplierPhone = trim((string) ($supplierData['phone'] ?? ''));
+        $supplierTax = trim((string) ($supplierData['tax_number'] ?? ''));
 
-        $matchedProvider = null;
-
-        if ($supplierPhone) {
-            $matchedProvider = Provider::whereNull('deleted_at')
-                ->where('phone', 'LIKE', '%' . preg_replace('/[^0-9]/', '', $supplierPhone) . '%')
-                ->first();
-        }
-
-        if (! $matchedProvider && $supplierName) {
-            // Try exact name match first
-            $matchedProvider = Provider::whereNull('deleted_at')
-                ->where('name', $supplierName)
-                ->first();
-
-            // Try LIKE match if not found
-            if (! $matchedProvider) {
-                $matchedProvider = Provider::whereNull('deleted_at')
-                    ->where('name', 'LIKE', '%' . $supplierName . '%')
-                    ->first();
-            }
-        }
+        $matchedProvider = $this->findBestSupplierMatch($supplierName, $supplierPhone, $supplierTax);
 
         $supplierResult = [
             'matched' => (bool) $matchedProvider,
             'id' => $matchedProvider ? $matchedProvider->id : null,
             'name' => $matchedProvider ? $matchedProvider->name : ($supplierName ?: 'Unknown Supplier'),
+            'extracted_name' => $supplierName,
             'phone' => $supplierPhone ?: ($matchedProvider ? $matchedProvider->phone : ''),
-            'tax_number' => $supplierData['tax_number'] ?? ($matchedProvider ? $matchedProvider->tax_number : ''),
-            'address' => $supplierData['address'] ?? ($matchedProvider ? $matchedProvider->adresse : ''),
+            'tax_number' => ($supplierData['tax_number'] ?? '') ?: ($matchedProvider ? $matchedProvider->tax_number : ''),
+            'address' => ($supplierData['address'] ?? '') ?: ($matchedProvider ? $matchedProvider->adresse : ''),
             'is_new' => ! $matchedProvider,
         ];
 
         // 2. Invoice Metadata
         $invoiceData = $data['invoice'] ?? [];
-        $invoiceRef = trim($invoiceData['ref'] ?? '');
-        $invoiceDate = trim($invoiceData['date'] ?? date('Y-m-d'));
+        $invoiceRef = trim((string) ($invoiceData['ref'] ?? ''));
+        $invoiceDate = trim((string) ($invoiceData['date'] ?? date('Y-m-d')));
 
         // Basic date format validation
         if (! preg_match('/^\d{4}-\d{2}-\d{2}$/', $invoiceDate)) {
             $invoiceDate = date('Y-m-d');
         }
 
-        // 3. Line Items Matching
+        // 3. Build searchable product catalog (active products + variants + optional warehouse stock)
+        $catalog = $this->buildSearchableCatalog($warehouseId);
+
+        // 4. Line Items Matching
         $rawItems = $data['items'] ?? [];
         $matchedItems = [];
 
         foreach ($rawItems as $index => $item) {
-            $itemName = trim($item['name'] ?? '');
-            $itemCode = trim($item['code'] ?? '');
+            $itemName = trim((string) ($item['name'] ?? ''));
+            $itemCode = trim((string) ($item['code'] ?? ''));
+            if (preg_match('/^NEW_\d+$/i', $itemCode)) {
+                $itemCode = '';
+            }
+
             $quantity = max((float) ($item['quantity'] ?? 1), 0.01);
             $unitCost = (float) ($item['unit_cost'] ?? 0);
             $itemDiscount = (float) ($item['discount'] ?? 0);
             $taxPercent = (float) ($item['tax_percent'] ?? 0);
             $itemTotal = (float) ($item['total'] ?? ($quantity * $unitCost));
 
-            $matchedProduct = null;
-            $matchedVariantId = null;
+            $matchOutcome = $this->findBestProductMatch($itemName, $itemCode, $catalog);
+            $bestMatch = $matchOutcome['match'];
+            $suggestions = $matchOutcome['suggestions'];
 
-            // Search by code
-            if ($itemCode) {
-                $matchedProduct = Product::whereNull('deleted_at')
-                    ->where('code', $itemCode)
-                    ->first();
-
-                if (! $matchedProduct) {
-                    $variant = ProductVariant::where('code', $itemCode)->first();
-                    if ($variant) {
-                        $matchedProduct = Product::whereNull('deleted_at')->find($variant->product_id);
-                        if ($matchedProduct) {
-                            $matchedVariantId = $variant->id;
-                        }
-                    }
-                }
-            }
-
-            // Search by name if code match didn't succeed
-            if (! $matchedProduct && $itemName) {
-                // Exact name
-                $matchedProduct = Product::whereNull('deleted_at')
-                    ->where('name', $itemName)
-                    ->first();
-
-                // Partial name
-                if (! $matchedProduct) {
-                    $matchedProduct = Product::whereNull('deleted_at')
-                        ->where('name', 'LIKE', '%' . $itemName . '%')
-                        ->first();
-                }
-            }
-
-            if ($matchedProduct) {
-                // Load unit
-                $unitPurchase = $matchedProduct->unitPurchase;
-                $unitName = $unitPurchase ? $unitPurchase->ShortName : 'pc';
+            if ($bestMatch) {
+                $effectiveCost = $unitCost > 0 ? $unitCost : (float) $bestMatch['cost'];
+                $effectiveTax = $taxPercent > 0 ? $taxPercent : (float) $bestMatch['tax_percent'];
+                $effectiveSubtotal = $itemTotal > 0 ? $itemTotal : ($quantity * $effectiveCost);
 
                 $matchedItems[] = [
                     'detail_id' => $index + 1,
                     'matched' => true,
                     'is_new' => false,
-                    'product_id' => $matchedProduct->id,
-                    'product_variant_id' => $matchedVariantId,
-                    'name' => $matchedProduct->name,
-                    'code' => $matchedProduct->code,
+                    'match_score' => $matchOutcome['score'],
+                    'match_type' => $matchOutcome['match_type'],
+                    'product_id' => $bestMatch['product_id'],
+                    'product_variant_id' => $bestMatch['product_variant_id'],
+                    'name' => $bestMatch['name'],
+                    'code' => $bestMatch['code'],
                     'extracted_name' => $itemName,
                     'extracted_code' => $itemCode,
                     'quantity' => $quantity,
-                    'cost' => $unitCost > 0 ? $unitCost : (float) $matchedProduct->cost,
-                    'Unit_cost' => $unitCost > 0 ? $unitCost : (float) $matchedProduct->cost,
-                    'Net_cost' => $unitCost > 0 ? $unitCost : (float) $matchedProduct->cost,
-                    'fix_cost' => (float) $matchedProduct->cost,
+                    'cost' => $effectiveCost,
+                    'Unit_cost' => $effectiveCost,
+                    'Net_cost' => $effectiveCost,
+                    'fix_cost' => (float) $bestMatch['cost'],
                     'discount' => $itemDiscount,
                     'DiscountNet' => $itemDiscount,
                     'discount_Method' => '2',
-                    'tax_percent' => $taxPercent ?: (float) ($matchedProduct->TaxNet ?? 0),
+                    'tax_percent' => $effectiveTax,
                     'taxe' => 0,
-                    'tax_method' => $matchedProduct->tax_method ?? '1',
-                    'unitPurchase' => $unitName,
-                    'purchase_unit_id' => $matchedProduct->unit_purchase_id,
-                    'stock' => 0,
-                    'subtotal' => $itemTotal > 0 ? $itemTotal : ($quantity * $unitCost),
-                    'is_batch_tracked' => (bool) $matchedProduct->is_batch_tracked,
+                    'tax_method' => $bestMatch['tax_method'],
+                    'unitPurchase' => $bestMatch['unitPurchase'],
+                    'purchase_unit_id' => $bestMatch['purchase_unit_id'],
+                    'stock' => (float) $bestMatch['stock'],
+                    'subtotal' => $effectiveSubtotal,
+                    'is_imei' => (bool) $bestMatch['is_imei'],
+                    'is_batch_tracked' => (bool) $bestMatch['is_batch_tracked'],
                     'batches' => [],
+                    'suggestions' => $suggestions,
                 ];
             } else {
                 // Unmatched / New product
@@ -964,10 +928,12 @@ PROMPT;
                     'detail_id' => $index + 1,
                     'matched' => false,
                     'is_new' => true,
+                    'match_score' => $matchOutcome['score'],
+                    'match_type' => 'none',
                     'product_id' => null,
                     'product_variant_id' => null,
                     'name' => $itemName ?: 'Unmatched Item #' . ($index + 1),
-                    'code' => $itemCode ?: ('NEW_' . ($index + 1)),
+                    'code' => $itemCode,
                     'extracted_name' => $itemName,
                     'extracted_code' => $itemCode,
                     'quantity' => $quantity,
@@ -985,20 +951,22 @@ PROMPT;
                     'purchase_unit_id' => null,
                     'stock' => 0,
                     'subtotal' => $itemTotal > 0 ? $itemTotal : ($quantity * $unitCost),
+                    'is_imei' => false,
                     'is_batch_tracked' => false,
                     'batches' => [],
+                    'suggestions' => $suggestions,
                 ];
             }
         }
 
-        // 4. Financials
+        // 5. Financials
         $financials = $data['financials'] ?? [];
         $grandTotal = (float) ($financials['grand_total'] ?? 0);
         $taxAmount = (float) ($financials['tax_amount'] ?? 0);
         $taxRate = (float) ($financials['tax_rate'] ?? 0);
         $discount = (float) ($financials['discount'] ?? 0);
         $shipping = (float) ($financials['shipping'] ?? 0);
-        $notes = trim($financials['notes'] ?? '');
+        $notes = trim((string) ($financials['notes'] ?? ''));
 
         // If items sum up but grand total wasn't provided
         $computedItemsSubtotal = array_sum(array_column($matchedItems, 'subtotal'));
@@ -1027,5 +995,421 @@ PROMPT;
                 'notes' => $notes,
             ],
         ];
+    }
+
+    /**
+     * Find the best matching supplier in DB using phone, tax number, normalized name, and fuzzy tokens.
+     */
+    protected function findBestSupplierMatch(string $name, string $phone, string $taxNumber): ?Provider
+    {
+        $providers = Provider::whereNull('deleted_at')->get();
+        if ($providers->isEmpty()) {
+            return null;
+        }
+
+        $phoneDigits = preg_replace('/[^0-9]/', '', $phone);
+        if (strlen($phoneDigits) >= 7) {
+            $phoneTail = substr($phoneDigits, -7);
+            foreach ($providers as $provider) {
+                $pDigits = preg_replace('/[^0-9]/', '', (string) $provider->phone);
+                if (strlen($pDigits) >= 7 && (str_contains($pDigits, $phoneTail) || str_contains($phoneDigits, substr($pDigits, -7)))) {
+                    return $provider;
+                }
+            }
+        }
+
+        $taxNorm = $this->normalizeCode($taxNumber);
+        if (strlen($taxNorm) >= 5) {
+            foreach ($providers as $provider) {
+                $pTax = $this->normalizeCode((string) $provider->tax_number);
+                if ($pTax !== '' && $pTax === $taxNorm) {
+                    return $provider;
+                }
+            }
+        }
+
+        if ($name === '') {
+            return null;
+        }
+
+        $queryNorm = $this->normalizeText($name);
+        $queryTokens = $this->tokenizeText($queryNorm);
+
+        $bestProvider = null;
+        $bestScore = 0;
+
+        foreach ($providers as $provider) {
+            $candNorm = $this->normalizeText((string) $provider->name);
+            if ($candNorm === '') {
+                continue;
+            }
+            if ($candNorm === $queryNorm) {
+                return $provider;
+            }
+
+            $candTokens = $this->tokenizeText($candNorm);
+            $score = $this->scoreTextSimilarity($queryNorm, $queryTokens, $candNorm, $candTokens, false);
+            if ($score > $bestScore) {
+                $bestScore = $score;
+                $bestProvider = $provider;
+            }
+        }
+
+        return ($bestScore >= 72) ? $bestProvider : null;
+    }
+
+    /**
+     * Load all active products & variants once for fast in-memory matching.
+     */
+    protected function buildSearchableCatalog(?int $warehouseId = null): array
+    {
+        $products = Product::with('unitPurchase')
+            ->whereNull('deleted_at')
+            ->get([
+                'id', 'code', 'name', 'cost', 'price', 'TaxNet', 'tax_method',
+                'unit_purchase_id', 'is_batch_tracked', 'is_imei', 'is_variant', 'type',
+            ]);
+
+        $variantsByProduct = ProductVariant::whereNull('deleted_at')
+            ->get(['id', 'product_id', 'code', 'name', 'cost', 'price'])
+            ->groupBy('product_id');
+
+        $stockMap = [];
+        if ($warehouseId) {
+            $stocks = product_warehouse::where('warehouse_id', $warehouseId)
+                ->whereNull('deleted_at')
+                ->get(['product_id', 'product_variant_id', 'qte']);
+            foreach ($stocks as $st) {
+                $k = $st->product_id . ':' . ($st->product_variant_id ?? '0');
+                $stockMap[$k] = (float) $st->qte;
+            }
+        }
+
+        $catalog = [];
+
+        foreach ($products as $product) {
+            $unitName = $product->unitPurchase ? $product->unitPurchase->ShortName : 'pc';
+            $unitId = $product->unit_purchase_id ?: 1;
+            $variants = $variantsByProduct->get($product->id);
+
+            if ($variants && $variants->isNotEmpty()) {
+                foreach ($variants as $variant) {
+                    $displayName = trim($product->name . ' - ' . $variant->name);
+                    $variantCode = trim((string) ($variant->code ?: $product->code));
+                    $normName = $this->normalizeText($displayName);
+                    $stockKey = $product->id . ':' . $variant->id;
+
+                    $catalog[] = [
+                        'product_id' => $product->id,
+                        'product_variant_id' => $variant->id,
+                        'name' => $displayName,
+                        'code' => $variantCode,
+                        'code_norm' => $this->normalizeCode($variantCode),
+                        'name_norm' => $normName,
+                        'tokens' => $this->tokenizeText($normName),
+                        'spec_tokens' => $this->extractSpecTokens($normName),
+                        'cost' => (float) ($variant->cost > 0 ? $variant->cost : $product->cost),
+                        'tax_percent' => (float) ($product->TaxNet ?? 0),
+                        'tax_method' => (string) ($product->tax_method ?? '1'),
+                        'unitPurchase' => $unitName,
+                        'purchase_unit_id' => $unitId,
+                        'stock' => $stockMap[$stockKey] ?? 0.0,
+                        'is_imei' => (bool) $product->is_imei,
+                        'is_batch_tracked' => (bool) $product->is_batch_tracked,
+                    ];
+                }
+            } else {
+                $normName = $this->normalizeText((string) $product->name);
+                $stockKey = $product->id . ':0';
+
+                $catalog[] = [
+                    'product_id' => $product->id,
+                    'product_variant_id' => null,
+                    'name' => $product->name,
+                    'code' => (string) $product->code,
+                    'code_norm' => $this->normalizeCode((string) $product->code),
+                    'name_norm' => $normName,
+                    'tokens' => $this->tokenizeText($normName),
+                    'spec_tokens' => $this->extractSpecTokens($normName),
+                    'cost' => (float) $product->cost,
+                    'tax_percent' => (float) ($product->TaxNet ?? 0),
+                    'tax_method' => (string) ($product->tax_method ?? '1'),
+                    'unitPurchase' => $unitName,
+                    'purchase_unit_id' => $unitId,
+                    'stock' => $stockMap[$stockKey] ?? 0.0,
+                    'is_imei' => (bool) $product->is_imei,
+                    'is_batch_tracked' => (bool) $product->is_batch_tracked,
+                ];
+            }
+        }
+
+        return $catalog;
+    }
+
+    /**
+     * Find the best matching catalog item and top suggestions for an extracted line item.
+     */
+    protected function findBestProductMatch(string $itemName, string $itemCode, array $catalog): array
+    {
+        $codeNorm = $this->normalizeCode($itemCode);
+        $queryNorm = $this->normalizeText($itemName);
+        $queryTokens = $this->tokenizeText($queryNorm);
+        $querySpecTokens = $this->extractSpecTokens($queryNorm);
+
+        $scored = [];
+
+        foreach ($catalog as $entry) {
+            $score = 0;
+            $matchType = 'none';
+
+            // Stage 1: Exact / normalized code match
+            if ($itemCode !== '' && strcasecmp($entry['code'], $itemCode) === 0) {
+                $score = 100;
+                $matchType = 'exact_code';
+            } elseif ($codeNorm !== '' && strlen($codeNorm) >= 3 && $entry['code_norm'] === $codeNorm) {
+                $score = 98;
+                $matchType = 'normalized_code';
+            }
+
+            // Stage 2: Exact normalized name match
+            if ($score < 100 && $queryNorm !== '' && $entry['name_norm'] === $queryNorm) {
+                $score = 100;
+                $matchType = 'exact_name';
+            }
+
+            // Stage 3: Code embedded inside extracted description (if code length >= 4)
+            if ($score < 96 && $queryNorm !== '' && strlen($entry['code_norm']) >= 4) {
+                if (str_contains(strtoupper(preg_replace('/[^A-Z0-9]/i', '', $itemName)), $entry['code_norm'])) {
+                    $score = 96;
+                    $matchType = 'code_in_name';
+                }
+            }
+
+            // Stage 4: Bidirectional containment + token-set & fuzzy similarity
+            if ($score === 0 && $queryNorm !== '' && $entry['name_norm'] !== '') {
+                $textScore = $this->scoreTextSimilarity(
+                    $queryNorm,
+                    $queryTokens,
+                    $entry['name_norm'],
+                    $entry['tokens'],
+                    true,
+                    $querySpecTokens,
+                    $entry['spec_tokens']
+                );
+                if ($textScore > 0) {
+                    $score = $textScore;
+                    $matchType = $textScore >= 85 ? 'fuzzy_high' : 'fuzzy_token';
+                }
+            }
+
+            if ($score >= 35) {
+                $scored[] = [
+                    'score' => $score,
+                    'match_type' => $matchType,
+                    'entry' => $entry,
+                ];
+            }
+        }
+
+        if (empty($scored)) {
+            return [
+                'match' => null,
+                'score' => 0,
+                'match_type' => 'none',
+                'suggestions' => [],
+            ];
+        }
+
+        usort($scored, fn ($a, $b) => $b['score'] <=> $a['score']);
+
+        $top = $scored[0];
+        $secondScore = isset($scored[1]) ? $scored[1]['score'] : 0;
+
+        // Auto-match if high confidence or clear winner without ambiguity
+        $autoMatched = null;
+        if ($top['score'] >= 95) {
+            $autoMatched = $top;
+        } elseif ($top['score'] >= 72 && ($top['score'] - $secondScore >= 4 || $top['score'] >= 84)) {
+            $autoMatched = $top;
+        }
+
+        $suggestions = array_map(function ($row) {
+            $e = $row['entry'];
+            return [
+                'product_id' => $e['product_id'],
+                'product_variant_id' => $e['product_variant_id'],
+                'name' => $e['name'],
+                'code' => $e['code'],
+                'cost' => $e['cost'],
+                'tax_percent' => $e['tax_percent'],
+                'tax_method' => $e['tax_method'],
+                'unitPurchase' => $e['unitPurchase'],
+                'purchase_unit_id' => $e['purchase_unit_id'],
+                'stock' => $e['stock'],
+                'is_imei' => $e['is_imei'],
+                'is_batch_tracked' => $e['is_batch_tracked'],
+                'score' => $row['score'],
+            ];
+        }, array_slice($scored, 0, 5));
+
+        return [
+            'match' => $autoMatched ? $autoMatched['entry'] : null,
+            'score' => $top['score'],
+            'match_type' => $autoMatched ? $autoMatched['match_type'] : 'none',
+            'suggestions' => $suggestions,
+        ];
+    }
+
+    /**
+     * Normalize text for matching: lowercase, convert separators to spaces (keeping decimals like 1.5), collapse whitespace.
+     */
+    public function normalizeText(string $text): string
+    {
+        $s = mb_strtolower(trim($text), 'UTF-8');
+        $s = preg_replace('/(?<!\d)\.(?!\d)/', ' ', $s);
+        $s = preg_replace('/[\/\\\-_\(\)\[\],:;+&*#"\']+/', ' ', $s);
+        $s = preg_replace('/\s+/', ' ', $s);
+        return trim($s);
+    }
+
+    protected function normalizeCode(string $code): string
+    {
+        return preg_replace('/[^A-Z0-9]/', '', strtoupper(trim($code)));
+    }
+
+    protected function tokenizeText(string $norm): array
+    {
+        if ($norm === '') {
+            return [];
+        }
+        $stopWords = ['pc', 'pcs', 'piece', 'pieces', 'pkt', 'pack', 'box', 'nos', 'qty', 'unit', 'units', 'item', 'the', 'and', 'with', 'for'];
+        $parts = explode(' ', $norm);
+        $tokens = [];
+        foreach ($parts as $part) {
+            $part = trim($part);
+            if ($part === '' || in_array($part, $stopWords, true)) {
+                continue;
+            }
+            $tokens[] = $part;
+        }
+        return ! empty($tokens) ? array_values(array_unique($tokens)) : explode(' ', $norm);
+    }
+
+    protected function extractSpecTokens(string $norm): array
+    {
+        if ($norm === '') {
+            return [];
+        }
+        $specs = [];
+        foreach (explode(' ', $norm) as $tok) {
+            if (preg_match('/\d/', $tok)) {
+                $specs[] = $tok;
+            }
+        }
+        return array_values(array_unique($specs));
+    }
+
+    /**
+     * Score similarity between two normalized strings/token sets on a 0..99 scale.
+     */
+    protected function scoreTextSimilarity(
+        string $queryNorm,
+        array $queryTokens,
+        string $candNorm,
+        array $candTokens,
+        bool $checkSpecs = true,
+        array $querySpecs = [],
+        array $candSpecs = []
+    ): int {
+        if ($queryNorm === '' || $candNorm === '') {
+            return 0;
+        }
+
+        // Bidirectional token similarity (order-independent + minor spelling tolerance)
+        $queryMatchSum = 0.0;
+        foreach ($queryTokens as $qt) {
+            $bestTok = 0.0;
+            foreach ($candTokens as $ct) {
+                if ($qt === $ct) {
+                    $bestTok = 1.0;
+                    break;
+                }
+                if (strlen($qt) >= 4 && strlen($ct) >= 4) {
+                    similar_text($qt, $ct, $pct);
+                    if ($pct >= 74) {
+                        $bestTok = max($bestTok, $pct / 100.0);
+                    }
+                }
+            }
+            $queryMatchSum += $bestTok;
+        }
+
+        $candMatchSum = 0.0;
+        foreach ($candTokens as $ct) {
+            $bestTok = 0.0;
+            foreach ($queryTokens as $qt) {
+                if ($ct === $qt) {
+                    $bestTok = 1.0;
+                    break;
+                }
+                if (strlen($ct) >= 4 && strlen($qt) >= 4) {
+                    similar_text($ct, $qt, $pct);
+                    if ($pct >= 74) {
+                        $bestTok = max($bestTok, $pct / 100.0);
+                    }
+                }
+            }
+            $candMatchSum += $bestTok;
+        }
+
+        $qCount = max(count($queryTokens), 1);
+        $cCount = max(count($candTokens), 1);
+        $qRecall = $queryMatchSum / $qCount;
+        $cRecall = $candMatchSum / $cCount;
+
+        $tokenScore = ($qRecall + $cRecall) > 0
+            ? (2.0 * $qRecall * $cRecall) / ($qRecall + $cRecall)
+            : 0.0;
+
+        // Boost when ALL tokens of one string match cleanly into the other (extra descriptive words on bill)
+        if ($cRecall >= 0.99 && $qRecall >= 0.5) {
+            $tokenScore = max($tokenScore, 0.72 + (0.25 * $qRecall));
+        } elseif ($qRecall >= 0.99 && $cRecall >= 0.5) {
+            $tokenScore = max($tokenScore, 0.72 + (0.25 * $cRecall));
+        }
+
+        similar_text($queryNorm, $candNorm, $overallPct);
+        $overallSim = $overallPct / 100.0;
+
+        // Compare sorted tokens too so reordered words (e.g. "Anker Cable 60W 1M" vs "Anker 60w 1m cable") score accurately
+        $qSorted = $queryTokens;
+        $cSorted = $candTokens;
+        sort($qSorted);
+        sort($cSorted);
+        similar_text(implode(' ', $qSorted), implode(' ', $cSorted), $sortedPct);
+        $overallSim = max($overallSim, $sortedPct / 100.0);
+
+        $containBonus = 0.0;
+        if (strlen($candNorm) >= 4 && strlen($queryNorm) >= 4) {
+            if (str_contains($queryNorm, $candNorm) || str_contains($candNorm, $queryNorm)) {
+                $containBonus = 0.16;
+            }
+        }
+
+        // Penalize conflicting model numbers / wattages / lengths (e.g. 60w vs 240w, 1m vs 1.5m)
+        $specPenalty = 0.0;
+        if ($checkSpecs && (! empty($querySpecs) || ! empty($candSpecs))) {
+            $missingInCand = array_diff($querySpecs, $candSpecs);
+            $missingInQuery = array_diff($candSpecs, $querySpecs);
+            if (! empty($missingInCand) && ! empty($missingInQuery)) {
+                $specPenalty = 0.38;
+            } elseif (! empty($missingInCand) || ! empty($missingInQuery)) {
+                // One side has an extra number token (e.g. "20w" vs missing wattage)
+                $specPenalty = 0.10;
+            }
+        }
+
+        $raw = (0.65 * $tokenScore) + (0.35 * $overallSim) + $containBonus - $specPenalty;
+        return (int) round(max(0.0, min(0.99, $raw)) * 100);
     }
 }

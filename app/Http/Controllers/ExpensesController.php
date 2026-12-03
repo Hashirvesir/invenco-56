@@ -58,9 +58,9 @@ class ExpensesController extends BaseController
                 }
             });
 
-            if (! $is_all_warehouses) {
-                $Sales->whereIn('warehouse_id', $warehouse_ids);
-            }
+        if (! $is_all_warehouses) {
+            $Expenses->whereIn('warehouse_id', $warehouse_ids);
+        }
 
         // Multiple Filter
         $Filtred = $helpers->filter($Expenses, $columns, $param, $request)
@@ -109,8 +109,8 @@ class ExpensesController extends BaseController
             $item['details'] = $Expense->details;
             $item['amount'] = $Expense->amount;
             $item['payment_method'] = $Expense['payment_method'] ? $Expense['payment_method']->name : '---';
-            $item['warehouse_name'] = $Expense['warehouse']->name;
-            $item['category_name'] = $Expense['expense_category']->name;
+            $item['warehouse_name'] = $Expense['warehouse'] ? $Expense['warehouse']->name : '---';
+            $item['category_name'] = $Expense['expense_category'] ? $Expense['expense_category']->name : '---';
             $item['account_name'] = $Expense['account'] ? $Expense['account']->account_name : 'N/D';
 
             // Get documents count
